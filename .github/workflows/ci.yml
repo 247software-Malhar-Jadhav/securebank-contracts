@@ -1,0 +1,31 @@
+# CI for securebank-contracts.
+#
+# This module's "test" is essentially: do the .proto files still compile into valid
+# Java + gRPC stubs and package cleanly? `mvn -B verify` runs the protobuf-maven-plugin
+# (which downloads protoc + protoc-gen-grpc-java), generates the stubs, compiles them
+# and builds the jar. If a proto change breaks codegen, this job fails.
+name: ci
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # -B = batch mode (no ANSI/progress spam in CI logs).
+      # verify runs through package + the verify phase; protoc runs in generate-sources.
+      - name: Build and verify
+        run: mvn -B verify
