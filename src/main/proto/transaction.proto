@@ -1,0 +1,49 @@
+// TransactionService gRPC contract.
+//
+// transaction-service is the SAGA orchestrator for money movement. A Transfer does:
+//   1) Score the transfer via fraud-service (gRPC).
+//   2) Debit the source account via account-service (gRPC, locked + idempotent).
+//   3) Credit the destination via account-service (gRPC).
+//   4) If credit fails, compensate by crediting the source back (saga compensation).
+//   5) Write its own double-entry ledger rows and publish TransactionCompleted to Kafka.
+// It exposes Transfer both as REST (through the gateway) and as this gRPC RPC.
+syntax = "proto3";
+
+package securebank.transaction.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.securebank.contracts.transaction.v1";
+
+service TransactionService {
+  rpc Transfer       (TransferRequest) returns (TransferResult);
+  rpc GetTransaction (TxRefRequest)    returns (Transaction);
+}
+
+message TransferRequest {
+  string from_account_id = 1;
+  string to_account_id   = 2;
+  securebank.common.v1.Money amount = 3;
+  string description     = 4;
+  string initiated_by    = 5; // user id from the trusted gateway header
+}
+
+message TransferResult {
+  string reference   = 1;
+  string status      = 2; // COMPLETED | REJECTED | FAILED
+  string reason      = 3;
+  double fraud_score = 4;
+  securebank.common.v1.Money source_balance_after = 5;
+}
+
+message TxRefRequest { string reference = 1; }
+
+message Transaction {
+  string reference   = 1;
+  string from_account_id = 2;
+  string to_account_id   = 3;
+  securebank.common.v1.Money amount = 4;
+  string status      = 5;
+  string created_at  = 6;
+}

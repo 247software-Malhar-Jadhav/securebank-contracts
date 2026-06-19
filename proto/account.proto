@@ -1,0 +1,59 @@
+// AccountService gRPC contract.
+//
+// account-service owns balances. It is the ONLY service allowed to mutate a balance,
+// which it does inside Debit/Credit RPCs under a row lock (pessimistic) + @Version
+// (optimistic) + a Redis distributed lock. transaction-service orchestrates a transfer
+// by calling Debit on the source and Credit on the destination over gRPC — it never
+// touches the accounts table directly (database-per-service).
+syntax = "proto3";
+
+package securebank.account.v1;
+
+import "common.proto";
+
+option java_multiple_files = true;
+option java_package = "com.securebank.contracts.account.v1";
+
+service AccountService {
+  rpc GetAccount   (AccountIdRequest)      returns (Account);
+  rpc ListAccounts (CustomerIdRequest)     returns (AccountList);
+  rpc OpenAccount  (OpenAccountRequest)    returns (Account);
+
+  // Balance-mutating, locked RPCs. Idempotent on transaction_ref so a retry by
+  // transaction-service does not double-apply (idempotency key pattern).
+  rpc Debit  (BalanceChangeRequest) returns (BalanceChangeResult);
+  rpc Credit (BalanceChangeRequest) returns (BalanceChangeResult);
+}
+
+message AccountIdRequest  { string account_id = 1; }
+message CustomerIdRequest { string customer_id = 1; }
+
+message OpenAccountRequest {
+  string customer_id = 1;
+  string type        = 2; // SAVINGS | CURRENT | FIXED_DEPOSIT
+  string currency    = 3;
+}
+
+message Account {
+  string account_id      = 1;
+  string account_number  = 2;
+  string customer_id     = 3;
+  string type            = 4;
+  securebank.common.v1.Money balance = 5;
+  string status          = 6; // ACTIVE | FROZEN | CLOSED
+}
+
+message AccountList { repeated Account accounts = 1; }
+
+message BalanceChangeRequest {
+  string account_id      = 1;
+  securebank.common.v1.Money amount = 2;
+  string transaction_ref = 3; // idempotency key
+  string description      = 4;
+}
+
+message BalanceChangeResult {
+  bool   applied              = 1;
+  securebank.common.v1.Money new_balance = 2;
+  string reason               = 3; // e.g. INSUFFICIENT_FUNDS when applied=false
+}
