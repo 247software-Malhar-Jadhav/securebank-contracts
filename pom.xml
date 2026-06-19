@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!--
+    securebank-contracts
+    ====================
+    The CANONICAL gRPC / Protobuf contracts module for the SecureBank microservices
+    platform. This module owns nothing but the wire format: it compiles the .proto
+    files under src/main/proto into Java message classes + gRPC service stubs and
+    packages them as a plain, reusable jar.
+
+    Other services depend on this jar (after `mvn install`) instead of every service
+    re-implementing the contracts. (Services MAY instead vendor the protos into their
+    own src/main/proto — see README.md for both approaches.)
+
+    There is no application code here: just generated stubs. Hence no Spring, no main
+    class, nothing but the protobuf + gRPC runtime libraries the generated code needs
+    at compile time, and the build plugins that run protoc.
+  -->
+
+  <groupId>com.securebank</groupId>
+  <artifactId>securebank-contracts</artifactId>
+  <version>1.0.0</version>
+  <packaging>jar</packaging>
+
+  <name>SecureBank Contracts</name>
+  <description>Canonical gRPC/Protobuf contracts (generated Java + gRPC stubs) for the SecureBank platform.</description>
+
+  <properties>
+    <!-- Build everything on Java 21 to match every consuming service. -->
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+    <!--
+      Pinned, mutually-compatible runtime versions. These MUST line up:
+      grpc-java 1.65.x is built against protobuf-java 3.25.x. Bumping one without the
+      other is the classic source of "method does not override" / NoSuchMethodError at
+      runtime, so we pin both here and reuse them for the protoc plugin coordinates
+      below so the *generators* match the *runtime*.
+    -->
+    <protobuf.version>3.25.5</protobuf.version>
+    <grpc.version>1.65.1</grpc.version>
+    <!-- @Generated annotation that protoc-gen-grpc-java emits references javax.annotation. -->
+    <javax.annotation.version>1.3.2</javax.annotation.version>
+
+    <!-- Build-time plugin versions. -->
+    <protobuf.maven.plugin.version>0.6.1</protobuf.maven.plugin.version>
+    <os.maven.plugin.version>1.7.1</os.maven.plugin.version>
+  </properties>
+
+  <dependencies>
+    <!--
+      protobuf-java: the runtime every generated message class extends
+      (GeneratedMessageV3, etc.). Required at compile AND run time by consumers.
+    -->
+    <dependency>
+      <groupId>com.google.protobuf</groupId>
+      <artifactId>protobuf-java</artifactId>
+      <version>${protobuf.version}</version>
+    </dependency>
+
+    <!--
+      grpc-protobuf: bridges protobuf messages to gRPC marshalling.
+      grpc-stub: the abstract stub base classes the generated *Grpc.java extend
+                 (blocking stub, future stub, async stub).
+      We expose both as compile-scope so consumers transitively get the gRPC API.
+    -->
+    <dependency>
+      <groupId>io.grpc</groupId>
+      <artifactId>grpc-protobuf</artifactId>
+      <version>${grpc.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.grpc</groupId>
+      <artifactId>grpc-stub</artifactId>
+      <version>${grpc.version}</version>
+    </dependency>
+
+    <!--
+      javax.annotation-api: protoc-gen-grpc-java annotates generated classes with
+      javax.annotation.Generated. On Java 9+ this is no longer on the classpath by
+      default, so the generated code will not compile without it. Provided here.
+    -->
+    <dependency>
+      <groupId>javax.annotation</groupId>
+      <artifactId>javax.annotation-api</artifactId>
+      <version>${javax.annotation.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <!--
+      The os-maven-plugin is an EXTENSION (not a regular plugin): it must run very
+      early so it can populate the ${os.detected.classifier} property (e.g.
+      linux-x86_64, osx-aarch_64, windows-x86_64). The protobuf-maven-plugin uses that
+      classifier to pick the right native protoc / protoc-gen-grpc-java binary for
+      THIS machine. Without it, the <protocArtifact> coordinate below cannot resolve.
+    -->
+    <extensions>
+      <extension>
+        <groupId>kr.motd.maven</groupId>
+        <artifactId>os-maven-plugin</artifactId>
+        <version>${os.maven.plugin.version}</version>
+      </extension>
+    </extensions>
+
+    <plugins>
+      <!--
+        protobuf-maven-plugin: downloads the pinned protoc and the grpc-java codegen
+        plugin as native binaries (matched to this OS via the classifier), then runs
+        them over src/main/proto.
+
+        Two goals:
+          * compile      -> generates the protobuf message classes (protobuf-java).
+          * compile-custom (id grpc) -> generates the *Grpc.java service stubs using
+            the protoc-gen-grpc-java plugin.
+
+        Both bind to the generate-sources phase, so a plain `mvn package` produces the
+        stubs before javac runs. Generated code lands under target/generated-sources
+        and is automatically added to the compile source roots by the plugin.
+      -->
+      <plugin>
+        <groupId>org.xolstice.maven.plugins</groupId>
+        <artifactId>protobuf-maven-plugin</artifactId>
+        <version>${protobuf.maven.plugin.version}</version>
+        <configuration>
+          <!--
+            Where our .proto files live. This is the canonical location the build
+            reads from. The top-level proto/ dir is kept as the human-facing copy
+            (see README.md "Canonical source layout").
+          -->
+          <protoSourceRoot>${project.basedir}/src/main/proto</protoSourceRoot>
+
+          <!--
+            Pin protoc itself to the SAME version as the protobuf-java runtime so the
+            generated code matches the library it links against.
+            ${os.detected.classifier} is supplied by os-maven-plugin above.
+          -->
+          <protocArtifact>com.google.protobuf:protoc:${protobuf.version}:exe:${os.detected.classifier}</protocArtifact>
+
+          <!--
+            The gRPC code generator plugin, pinned to the grpc runtime version so the
+            generated stubs match grpc-stub / grpc-protobuf above. This is used by the
+            compile-custom goal; pluginId "grpc-java" is conventional.
+          -->
+          <pluginId>grpc-java</pluginId>
+          <pluginArtifact>io.grpc:protoc-gen-grpc-java:${grpc.version}:exe:${os.detected.classifier}</pluginArtifact>
+        </configuration>
+        <executions>
+          <execution>
+            <goals>
+              <!-- Generate protobuf message classes. -->
+              <goal>compile</goal>
+              <!-- Generate gRPC service stubs via the grpc-java plugin. -->
+              <goal>compile-custom</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

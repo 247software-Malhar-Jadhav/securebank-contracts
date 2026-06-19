@@ -1,0 +1,13 @@
+# Maven build output (generated stubs + compiled jar live here).
+target/
+
+# IDE / editor noise.
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS noise.
+.DS_Store
